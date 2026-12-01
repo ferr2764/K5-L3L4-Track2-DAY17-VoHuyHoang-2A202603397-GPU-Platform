@@ -1,3 +1,6 @@
 # Laptop (section 2 + 3): only these. Section 1 runs on Colab/Kaggle where torch is preinstalled.
+--extra-index-url https://download.pytorch.org/whl/cu124
 numpy>=1.26
 PyYAML>=6.0
+torch
+torchvision
