@@ -1,0 +1,53 @@
+app:
+  name: "LogiX-VN Parcel Image Classifier (100x Scale)"
+  one_line: "Phân loại ảnh kiện hàng theo thời gian thực tại 100 trạm phân loại trên toàn quốc."
+load:
+  peak_rps: 50000
+  peak_to_avg: 3.0
+  slo_p95_ms: 100
+  assumption_why: "Giả định ban đầu 1 trạm xử lý 500 ảnh/s; khi mở rộng 100x lên 100 trạm giờ cao điểm đạt 50,000 req/s."
+tiers:
+  - name: "gateway-router"
+    kind: "Deployment"
+    bound: "io"
+    load_share: 1.0
+    per_replica_rps: 10000
+    target_util: 0.7
+    replicas_peak: 8
+    replicas_min: 3
+    latency_s: 0.005
+    in_flight: 250
+    cold_start_s: 2.0
+    scale_signal: "concurrency"
+    gpu: {type: none, per_replica: 0, sharing: none}
+  - name: "gpu-classifier"
+    kind: "Deployment"
+    bound: "gpu"
+    load_share: 1.0
+    per_replica_rps: 14800
+    target_util: 0.7
+    replicas_peak: 5
+    replicas_min: 2
+    latency_s: 0.010
+    in_flight: 500
+    cold_start_s: 0.1
+    scale_signal: "queue_depth"
+    gpu: {type: T4, per_replica: 1, sharing: dedicated}
+evidence:
+  from_s1: {X_gpu_img_s: 14800, T_cold_s: 0.1}
+  from_s2: {queue_policy_p95_wait_s: 4.0, cpu_policy_p95_wait_s: 180.0}
+cost:
+  gpu_hour_usd: 0.526
+  gpu_hours_per_day_min: 48
+  gpu_hours_per_day_peak: 120
+  usd_per_1k_requests: 0.000025
+failure_modes:
+  - what: "Burst lưu lượng vượt ngưỡng làm hàng đợi tăng nhanh hơn tốc độ scale-up"
+    detect: "Cảnh báo khi queue_depth > 2000 hoặc p95 wait > 50 ms trong 15s"
+    respond: "Tăng maxReplicas lên 8, bật backpressure trả HTTP 429 cho ảnh độ ưu tiên thấp và giữ headroom tối thiểu λ·T_cold"
+  - what: "Một GPU node lỗi CUDA OOM hoặc driver treo làm pod CrashLoopBackOff"
+    detect: "readinessProbe /readyz thất bại và NVIDIA DCGM báo GPU XID error"
+    respond: "Kubernetes tự loại pod khỏi Service endpoints, node-problem-detector cordon node lỗi và reschedule sang node khỏe"
+  - what: "Worker khởi động nhưng chưa load xong model vào VRAM đã nhận request"
+    detect: "readinessProbe /readyz trả 503 cho đến khi warmup inference hoàn tất"
+    respond: "Không đưa pod vào Service cho tới khi readinessProbe pass, tránh spike p95 latency"
